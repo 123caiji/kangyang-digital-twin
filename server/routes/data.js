@@ -7,8 +7,8 @@ const db = require('../db')
 const { auth, requirePerm } = require('../middleware/auth')
 
 const router = express.Router()
-const upload = multer({ dest: path.join(__dirname, '../uploads') })
 const uploadDir = path.join(__dirname, '../uploads')
+const upload = multer({ dest: uploadDir })
 if (!fs.existsSync(uploadDir)) fs.mkdirSync(uploadDir, { recursive: true })
 
 const TABLES = {
@@ -69,6 +69,11 @@ const TABLES = {
   }
 }
 
+/** 取白名单里登记过的表名；未登记一律 null。拼 SQL 只用它的返回值。 */
+function tableName(raw) {
+  return Object.prototype.hasOwnProperty.call(TABLES, raw) ? raw : null
+}
+
 router.get('/stats/overview', auth(), (req, res) => {
   const residents = db.prepare("SELECT care_level, health_status, COUNT(*) as cnt FROM residents GROUP BY care_level, health_status").all()
   const health = db.prepare("SELECT resident_name, AVG(heart_rate) as heart_rate, AVG(systolic) as systolic, AVG(spo2) as spo2 FROM resident_health GROUP BY resident_name").all()
@@ -88,7 +93,8 @@ router.get('/tables', auth(), requirePerm('data'), (req, res) => {
 })
 
 router.get('/:table', auth(), (req, res) => {
-  const meta = TABLES[req.params.table]
+  const table = tableName(req.params.table)
+  const meta = table && TABLES[table]
   if (!meta) return res.status(400).json({ code: 400, message: '无效数据表' })
   const page = Math.max(1, Number(req.query.page) || 1)
   const pageSize = Math.min(100, Math.max(1, Number(req.query.pageSize) || 20))
@@ -100,60 +106,65 @@ router.get('/:table', auth(), (req, res) => {
     where = `WHERE ${likeCols.map((c) => `${c} LIKE ?`).join(' OR ')}`
     likeCols.forEach(() => params.push(`%${keyword}%`))
   }
-  const total = db.prepare(`SELECT COUNT(*) as c FROM ${req.params.table} ${where}`).get(...params).c
+  const total = db.prepare(`SELECT COUNT(*) as c FROM ${table} ${where}`).get(...params).c
   const rows = db
-    .prepare(`SELECT * FROM ${req.params.table} ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
+    .prepare(`SELECT * FROM ${table} ${where} ORDER BY id DESC LIMIT ? OFFSET ?`)
     .all(...params, pageSize, (page - 1) * pageSize)
   res.json({ code: 0, data: { list: rows, total, page, pageSize } })
 })
 
 router.post('/:table', auth(), requirePerm('data'), (req, res) => {
-  const meta = TABLES[req.params.table]
+  const table = tableName(req.params.table)
+  const meta = table && TABLES[table]
   if (!meta) return res.status(400).json({ code: 400, message: '无效数据表' })
   const body = req.body || {}
   const cols = meta.writable.filter((c) => body[c] !== undefined)
   if (!cols.length) return res.status(400).json({ code: 400, message: '无有效字段' })
   const placeholders = cols.map(() => '?').join(',')
   const info = db
-    .prepare(`INSERT INTO ${req.params.table} (${cols.join(',')}) VALUES (${placeholders})`)
+    .prepare(`INSERT INTO ${table} (${cols.join(',')}) VALUES (${placeholders})`)
     .run(...cols.map((c) => body[c]))
   res.json({ code: 0, data: { id: info.lastInsertRowid }, message: '新增成功' })
 })
 
 router.put('/:table/:id', auth(), requirePerm('data'), (req, res) => {
-  const meta = TABLES[req.params.table]
+  const table = tableName(req.params.table)
+  const meta = table && TABLES[table]
   if (!meta) return res.status(400).json({ code: 400, message: '无效数据表' })
   const body = req.body || {}
   const cols = meta.writable.filter((c) => body[c] !== undefined)
   if (!cols.length) return res.status(400).json({ code: 400, message: '无有效字段' })
   const sets = cols.map((c) => `${c}=?`).join(',')
-  db.prepare(`UPDATE ${req.params.table} SET ${sets} WHERE id=?`).run(...cols.map((c) => body[c]), Number(req.params.id))
+  db.prepare(`UPDATE ${table} SET ${sets} WHERE id=?`).run(...cols.map((c) => body[c]), Number(req.params.id))
   res.json({ code: 0, message: '更新成功' })
 })
 
 router.delete('/:table/:id', auth(), requirePerm('data'), (req, res) => {
-  const meta = TABLES[req.params.table]
+  const table = tableName(req.params.table)
+  const meta = table && TABLES[table]
   if (!meta) return res.status(400).json({ code: 400, message: '无效数据表' })
-  db.prepare(`DELETE FROM ${req.params.table} WHERE id=?`).run(Number(req.params.id))
+  db.prepare(`DELETE FROM ${table} WHERE id=?`).run(Number(req.params.id))
   res.json({ code: 0, message: '删除成功' })
 })
 
 router.get('/:table/export', auth(), requirePerm('data'), async (req, res) => {
-  const meta = TABLES[req.params.table]
+  const table = tableName(req.params.table)
+  const meta = table && TABLES[table]
   if (!meta) return res.status(400).json({ code: 400, message: '无效数据表' })
-  const rows = db.prepare(`SELECT * FROM ${req.params.table} ORDER BY id DESC`).all()
+  const rows = db.prepare(`SELECT * FROM ${table} ORDER BY id DESC`).all()
   const workbook = new ExcelJS.Workbook()
   const sheet = workbook.addWorksheet(meta.label)
   sheet.columns = meta.columns.map((c) => ({ header: c, key: c, width: 16 }))
   rows.forEach((r) => sheet.addRow(r))
   res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-  res.setHeader('Content-Disposition', `attachment; filename=${req.params.table}.xlsx`)
+  res.setHeader('Content-Disposition', `attachment; filename=${table}.xlsx`)
   await workbook.xlsx.write(res)
   res.end()
 })
 
 router.post('/:table/import', auth(), requirePerm('data'), upload.single('file'), async (req, res) => {
-  const meta = TABLES[req.params.table]
+  const table = tableName(req.params.table)
+  const meta = table && TABLES[table]
   if (!meta) return res.status(400).json({ code: 400, message: '无效数据表' })
   if (!req.file) return res.status(400).json({ code: 400, message: '请上传文件' })
   try {
@@ -167,7 +178,7 @@ router.post('/:table/import', auth(), requirePerm('data'), upload.single('file')
     const insertCols = meta.writable.filter((c) => headers.includes(c))
     if (!insertCols.length) return res.status(400).json({ code: 400, message: 'Excel列不匹配' })
     const stmt = db.prepare(
-      `INSERT INTO ${req.params.table} (${insertCols.join(',')}) VALUES (${insertCols.map(() => '?').join(',')})`
+      `INSERT INTO ${table} (${insertCols.join(',')}) VALUES (${insertCols.map(() => '?').join(',')})`
     )
     const tx = db.transaction((items) => {
       for (const item of items) stmt.run(...item)
@@ -182,10 +193,13 @@ router.post('/:table/import', auth(), requirePerm('data'), upload.single('file')
       items.push(values)
     })
     tx(items)
-    fs.unlinkSync(req.file.path)
+    fs.unlinkSync(path.join(uploadDir, path.basename(req.file.path)))
     res.json({ code: 0, message: `成功导入 ${items.length} 条` })
   } catch (e) {
-    if (req.file && fs.existsSync(req.file.path)) fs.unlinkSync(req.file.path)
+    if (req.file) {
+      const tmp = path.join(uploadDir, path.basename(req.file.path))
+      if (fs.existsSync(tmp)) fs.unlinkSync(tmp)
+    }
     res.status(500).json({ code: 500, message: e.message })
   }
 })

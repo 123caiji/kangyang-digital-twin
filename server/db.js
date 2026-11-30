@@ -255,7 +255,8 @@ function seed() {
     const editorPwd = process.env.SEED_EDITOR_PASSWORD || crypto.randomBytes(12).toString('base64url')
     const viewerPwd = process.env.SEED_VIEWER_PASSWORD || crypto.randomBytes(12).toString('base64url')
     if (!process.env.SEED_ADMIN_PASSWORD) {
-      console.log('[seed] 初始密码（仅显示一次）: admin=' + adminPwd + ' editor=' + editorPwd + ' viewer=' + viewerPwd)
+      // 只提示「已生成」不打印明文：日志常被收集/转发（CodeQL js/clear-text-logging）
+      console.log('[seed] 已生成随机初始密码。请设置 SEED_ADMIN_PASSWORD / SEED_EDITOR_PASSWORD / SEED_VIEWER_PASSWORD 后重置，或查看 server/data/kangyang.db 的 users 表自行改密。')
     }
     const hash = bcrypt.hashSync(adminPwd, 10)
     const viewerHash = bcrypt.hashSync(viewerPwd, 10)
