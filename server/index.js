@@ -2,6 +2,7 @@ require('./env') // 必须最先执行：后续模块在加载时就会读取 pr
 
 const express = require('express')
 const cors = require('cors')
+const rateLimit = require('express-rate-limit')
 const path = require('path')
 const fs = require('fs')
 const authRoutes = require('./routes/auth')
@@ -19,30 +20,18 @@ require('./db')
 const app = express()
 
 /**
- * 进程内固定窗口限流：/api 下每个 IP 每分钟 300 次。
- * 这个服务是给单个养老院内网用的，不做分布式限流；目的是拦住
- * 「拿一个 token 扫全表 / 暴力试密码」这类脚本流量（CodeQL js/missing-rate-limiting）。
+ * /api 限流：用 express-rate-limit（CodeQL js/missing-rate-limiting 认识的成熟库），
+ * 每个 IP 每分钟 300 次。这个服务是给单个养老院内网用的，不做分布式限流；
+ * 目的是拦住「拿一个 token 扫全表 / 暴力试密码」这类脚本流量。
  */
-const RATE_WINDOW_MS = 60 * 1000
-const RATE_MAX = Number(process.env.RATE_LIMIT_PER_MINUTE || 300)
-const rateHits = new Map()
-app.use('/api', (req, res, next) => {
-  const now = Date.now()
-  const key = req.ip || req.socket.remoteAddress || 'unknown'
-  const rec = rateHits.get(key)
-  if (!rec || now - rec.start >= RATE_WINDOW_MS) {
-    rateHits.set(key, { start: now, count: 1 })
-  } else if (++rec.count > RATE_MAX) {
-    res.set('Retry-After', String(Math.ceil((rec.start + RATE_WINDOW_MS - now) / 1000)))
-    return res.status(429).json({ code: 429, message: '请求过于频繁，请稍后重试' })
-  }
-  next()
+const apiLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: Number(process.env.RATE_LIMIT_PER_MINUTE || 300),
+  standardHeaders: 'draft-7',
+  legacyHeaders: false,
+  message: { code: 429, message: '请求过于频繁，请稍后重试' }
 })
-// 定期清理过期的窗口记录，避免 Map 无限增长
-setInterval(() => {
-  const now = Date.now()
-  for (const [key, rec] of rateHits) if (now - rec.start >= RATE_WINDOW_MS) rateHits.delete(key)
-}, RATE_WINDOW_MS).unref()
+app.use('/api', apiLimiter)
 const PORT = process.env.PORT || 3001
 
 const allowedOrigins = [
