@@ -69,9 +69,26 @@ const TABLES = {
   }
 }
 
-/** 取白名单里登记过的表名；未登记一律 null。拼 SQL 只用它的返回值。 */
+/**
+ * 取白名单里登记过的表名；未登记一律 null。
+ * 用 switch 返回字面量而不是把入参原样传出去：拼进 SQL 的永远是代码里写死的常量，
+ * 用户输入只决定「走哪个分支」（CodeQL js/sql-injection 也要求这一点）。
+ */
 function tableName(raw) {
-  return Object.prototype.hasOwnProperty.call(TABLES, raw) ? raw : null
+  switch (raw) {
+    case 'residents': return 'residents'
+    case 'rooms': return 'rooms'
+    case 'devices': return 'devices'
+    case 'resident_health': return 'resident_health'
+    case 'care_records': return 'care_records'
+    case 'room_environment': return 'room_environment'
+    case 'outdoor_weather': return 'outdoor_weather'
+    case 'soil_monitor': return 'soil_monitor'
+    case 'iot_raw_data': return 'iot_raw_data'
+    case 'device_usage': return 'device_usage'
+    case 'alarms': return 'alarms'
+    default: return null
+  }
 }
 
 router.get('/stats/overview', auth(), (req, res) => {
