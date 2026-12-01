@@ -88,8 +88,10 @@ function validateTSL(identifier, value) {
 // ============================================================
 function deviceAuth(req, res, next) {
   const header = req.headers.authorization || ''
+  // 只从 Authorization 头取设备 token：token 进 URL 会被访问日志、Referer、
+  // 反代缓存原样记录下来（CodeQL js/sensitive-get-query）。老固件也支持 POST body 里的 device_token。
   let token = header.startsWith('Bearer ') ? header.slice(7) : null
-  if (!token && req.query.token) token = req.query.token
+  if (!token && req.method !== 'GET' && req.body && req.body.device_token) token = String(req.body.device_token)
 
   if (token) {
     const device = db.prepare('SELECT * FROM iot_devices WHERE device_token = ?').get(token)
