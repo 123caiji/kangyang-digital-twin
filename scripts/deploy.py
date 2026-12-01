@@ -35,30 +35,18 @@ if not HOST or (not PASSWORD and not KEY):
 KNOWN_HOSTS = os.path.expanduser(os.environ.get("DEPLOY_KNOWN_HOSTS", "~/.ssh/known_hosts"))
 
 
-def _host_key_trusted(host: str, port: int) -> bool:
-    """只信任 known_hosts 里已登记的指纹；有登记就严格校验，没登记才回落到 TOFU（首次连接即信任）。"""
-    if not os.path.exists(KNOWN_HOSTS):
-        return False
-    try:
-        host_keys = paramiko.HostKeys(KNOWN_HOSTS)
-    except Exception:
-        return False
-    return host_keys.lookup(host) is not None or (port != 22 and host_keys.lookup(f"[{host}]:{port}") is not None)
-
-
 def connect() -> paramiko.SSHClient:
+    """只接受 known_hosts 里登记过的主机密钥，不做自动信任（防中间人）。
+
+    首次连一台新机器前先固化指纹：
+        ssh-keyscan -p <port> <host> >> ~/.ssh/known_hosts
+    """
     client = paramiko.SSHClient()
-    if _host_key_trusted(HOST, PORT):
-        client.load_host_keys(KNOWN_HOSTS)
-        client.set_missing_host_key_policy(paramiko.RejectPolicy())
-    else:
-        # 首次部署的机器还没进 known_hosts：退化为 TOFU，并提示把指纹补进 known_hosts
-        print(
-            f"警告：{HOST}:{PORT} 不在 {KNOWN_HOSTS}，本次按 TOFU 信任其主机密钥；"
-            f"核对后执行 ssh-keyscan -p {PORT} {HOST} >> {KNOWN_HOSTS} 固化。",
-            file=sys.stderr,
-        )
-        client.set_missing_host_key_policy(paramiko.AutoAddPolicy())
+    if not os.path.exists(KNOWN_HOSTS):
+        print(f"缺少 {KNOWN_HOSTS}：先跑 ssh-keyscan 把目标机指纹写进去再部署。", file=sys.stderr)
+        sys.exit(3)
+    client.load_host_keys(KNOWN_HOSTS)
+    client.set_missing_host_key_policy(paramiko.RejectPolicy())
     client.connect(
         hostname=HOST,
         port=PORT,
